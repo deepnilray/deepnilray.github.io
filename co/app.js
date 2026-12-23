@@ -15,6 +15,7 @@ async function one(line, rad, tr) {
   const rec = { input: line, radius_arcsec: rad, checked_utc: new Date().toISOString() };
   const fail = (text, cls) => { rec.verdict = text; tr.innerHTML = '<td>' + esc(line) + '</td><td class="' + cls + '" colspan="5">' + esc(text) + '</td>'; report.push(rec); };
   let pos = CO.parsePosition(line), label = '', also = '';
+  if (/^coU/i.test(line) && !pos) return fail('Provisional coU name not understood', 'failed');
   if (!pos && /^[+-]?\d+([.:]\d+)?[ ,;:h]+[+-]?\d/.test(line)) return fail('Looks like a position but the format was not understood', 'failed');
   if (!pos) {
     let r;
@@ -33,13 +34,16 @@ async function one(line, rad, tr) {
   }
   pos.site = $('site').value.trim() || '500';
   const res = CO.SOURCES.map(() => null);
+  // only when every check answered, asteroids included
+  const prov = () => res.every(Boolean) && CO.verdict(res, rad) === 'No match' ? CO.coU(pos.ra, pos.dec) : '';
   const draw = () => {
-    tr.innerHTML = '<td>' + esc(line) + (label ? '<br><small>' + esc(label) + '</small>' : '') + also + '</td><td><b>' + (res.every(Boolean) ? esc(CO.verdict(res, rad)) : 'checking…') + '</b></td>' +
+    tr.innerHTML = '<td>' + esc(line) + (label ? '<br><small>' + esc(label) + '</small>' : '') + also + '</td><td><b>' + (res.every(Boolean) ? esc(CO.verdict(res, rad)) : 'checking…') + '</b>' + (prov() ? '<br><small>provisional: ' + esc(prov()) + '</small>' : '') + '</td>' +
       res.map(r => r ? cell(r) : '<td>…</td>').join('');
   };
   draw();
   await Promise.all(CO.SOURCES.map(async ([, fn], i) => { res[i] = await CO.checkSource(fn, pos, rad); draw(); }));
   rec.ra_deg = pos.ra; rec.dec_deg = pos.dec; rec.jd = pos.jd; rec.observatory = pos.site; rec.verdict = CO.verdict(res, rad);
+  if (prov()) rec.co_id = prov();
   CO.SOURCES.forEach(([name], i) => {
     const r = res[i];
     rec[name] = r.status === 'match' ? r.hits.map(h => h.name + ' (' + h.sep.toFixed(1) + '")').join('; ') + ' [' + r.host + ']' : r.status === 'none' ? 'no match [' + r.host + ']' : r.status + ': ' + r.note;

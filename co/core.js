@@ -90,6 +90,7 @@ function parsePosition(line) {
     }
     s = s.slice(0, d.index);
   }
+  s = s.replace(/^coU\s*J(\d\d)(\d\d)(\d\d(?:\.\d+)?)([+-]\d\d)(\d\d)(\d\d(?:\.\d+)?)$/i, '$1:$2:$3 $4:$5:$6');
   s = s.replace(/(\d)\s*[hd°]\s*(\d{1,2})\s*[m'′]\s*(\d{1,2}(?:\.\d+)?)\s*[s"″]?/gi, '$1:$2:$3');
   let ra, dec, p;
   if ((p = s.match(/^(\d+(?:\.\d+)?)[,; \t]+([+-]?\d+(?:\.\d+)?)$/))) { ra = +p[1]; dec = +p[2]; }
@@ -231,7 +232,7 @@ async function sso(text) {
   const o = r.data;
   if (!o) return null;
   const m = String(o.title || '').match(/^\((\d+)\)/);
-  return { asteroid: o, label: o.title || o.name, co: m ? coFromAsteroid(m[1]) : null, names: o.aliases || [] };
+  return { asteroid: o, label: o.title || o.name, co: m ? coFromAsteroid(m[1]) : null, names: o.aliases || [], ask: m ? { kind: 'asteroid', id: m[1] } : null };
 }
 // Numbered list (co1, co2, ...). A number, once given, is never reused or changed.
 let REG = [];
@@ -241,20 +242,59 @@ function findCo(names) {
   const want = new Set(names.map(key));
   return REG.find(e => want.has('co' + e.co) || e.names.concat(e.name).some(n => want.has(key(n)))) || null;
 }
-const fromEntry = e => ({ pos: { ra: e.ra, dec: e.dec, jd: null }, label: e.name, co: 'co' + e.co, names: e.names });
+const fromEntry = e => {
+  const co = /^co/.test(e.co) ? e.co : 'co' + e.co;
+  if (e.ra === null) return { asteroid: {}, label: e.name, co, names: e.names };     // moving objects have no fixed position
+  return { pos: { ra: e.ra, dec: e.dec, jd: null }, label: e.name, co, names: e.names };
+};
 async function simbadNames(main) {
   const q = `SELECT i.id FROM ident AS i JOIN ident AS k ON k.oidref=i.oidref WHERE k.id='${main.replace(/'/g, "''")}'`;
   const r = await failover('simbad', async h => parseJSONTable(await get(h, { method: 'POST', body: new URLSearchParams({ request: 'doQuery', lang: 'adql', format: 'json', query: q }) })));
   return r.data.map(x => x.id.replace(/\s+/g, ' '));
 }
+// Shared numbering service (co111 onwards). null = it has no such number.
+const NUMBERER = 'https://co-numbers.deepnilray2006.workers.dev';
+async function service(path, body) {
+  try { return JSON.parse(await get(NUMBERER + path, body && { method: 'POST', body: JSON.stringify(body) }, 25000)); }
+  catch (e) { if (e.status === 404) return null; throw e; }
+}
+// ask once per object per browser; a failure just leaves the object without a number for now
+async function addNumber(r) {
+  if (!r.ask || /^co\d/.test(r.co || '')) return r;
+  const k = 'num|' + r.ask.kind + '|' + r.ask.id;
+  let co = store(k);
+  if (!co) {
+    try { const e = await service('/number', r.ask); if (e) { co = e.co; store(k, co); } } catch (e) { /* try again next time */ }
+  }
+  if (co) r.co = co;
+  return r;
+}
+// provisional name for a position nobody has catalogued: made from the coordinates, stores nothing
+function coU(ra, dec) {
+  const sx = (v, scale) => { const t = Math.round(v * 3600 * scale); return [Math.floor(t / 3600 / scale), Math.floor(t / 60 / scale) % 60, (t % (60 * scale)) / scale]; };
+  const two = (n, d) => (n < 10 ? '0' : '') + n.toFixed(d || 0);
+  const a = sx(ra / 15, 100), b = sx(Math.abs(dec), 10);
+  return 'coU J' + two(a[0] % 24) + two(a[1]) + two(a[2], 2) + (dec < 0 ? '-' : '+') + two(b[0]) + two(b[1]) + two(b[2], 1);
+}
 // name / ID lookup, falling back to the last answer saved in this browser
 async function resolve(text) {
   const listed = findCo([text]);
   if (listed) return fromEntry(listed);          // works even with every archive down
-  if (/^co\s*\d+$/i.test(text.trim())) return null;
   const saved = 'name|' + text.trim().toLowerCase();
-  try { const r = await lookup(text); if (r) store(saved, r); return r; }
-  catch (e) { const old = store(saved); if (old) return old; throw e; }
+  const n = text.trim().match(/^co\s*(\d{1,9})$/i);
+  try {
+    if (n) { const e = await service('/co/' + n[1]); if (!e) return null; const r = fromEntry(e); store(saved, r); return r; }
+    const r = await lookup(text);
+    if (r) { await addNumber(r); store(saved, r); }
+    return r;
+  } catch (e) {
+    const old = store(saved);
+    if (old) return old;
+    if (!n) {                       // archives down: the numbered list may still know this name
+      try { const known = await service('/find?' + new URLSearchParams({ q: text.trim() })); if (known) return fromEntry(known); } catch (x) { /* report the first failure */ }
+    }
+    throw e;
+  }
 }
 async function lookup(text) {
   const t = text.trim(), co = parseCo(t);
@@ -263,7 +303,7 @@ async function lookup(text) {
     const id = co ? co.gaia : gm[2];
     const r = await vizQuery('I/355/gaiadr3', { Source: id, '-out': 'Source,RA_ICRS,DE_ICRS' });
     if (!r.data.length) return null;
-    return { pos: { ra: num(r.data[0].RA_ICRS), dec: num(r.data[0].DE_ICRS), jd: null, epoch: 2016 }, label: 'Gaia DR3 ' + id, co: coFromGaia(id) };
+    return { pos: { ra: num(r.data[0].RA_ICRS), dec: num(r.data[0].DE_ICRS), jd: null, epoch: 2016 }, label: 'Gaia DR3 ' + id, co: coFromGaia(id), ask: { kind: 'gaia', id } };
   }
   if (co && co.asteroid) return sso(co.asteroid);
   const q = t.replace(/'/g, "''"), errors = [];
@@ -275,17 +315,17 @@ async function lookup(text) {
       let names = [];
       try { names = await simbadNames(main); } catch (e) { /* the position still works */ }
       const hit = findCo(names.concat(main));
-      return { pos: { ra: r.data[0].ra, dec: r.data[0].dec, jd: null }, label: main, co: hit ? 'co' + hit.co : undefined, names };
+      return { pos: { ra: r.data[0].ra, dec: r.data[0].dec, jd: null }, label: main, co: hit ? 'co' + hit.co : undefined, names, ask: { kind: 'sky', id: main.replace(/\s+/g, ' ') } };
     }
   } catch (e) { errors.push('SIMBAD'); }
   try { const a = await sso(t); if (a) return a; } catch (e) { errors.push('SsODNet'); }
   try {
     const r = await vizQuery('B/vsx/vsx', { Name: '==' + t, '-out': 'Name', '-out.add': '_RAJ,_DEJ' });
-    if (r.data.length) return { pos: { ra: num(r.data[0]._RAJ2000), dec: num(r.data[0]._DEJ2000), jd: null }, label: r.data[0].Name };
+    if (r.data.length) return { pos: { ra: num(r.data[0]._RAJ2000), dec: num(r.data[0]._DEJ2000), jd: null }, label: r.data[0].Name, ask: { kind: 'vsx', id: r.data[0].Name } };
   } catch (e) { errors.push('VSX'); }
   if (errors.length) throw new Error(errors.join(', ') + ' did not answer');
   return null;
 }
-g.CO = { setRegistry, findCo, SOURCES, checkSource, verdict, resolve, parsePosition, parseCo, coFromGaia, coFromAsteroid, parseTSV, sepArcsec, MAXROWS };
+g.CO = { coU, setRegistry, findCo, SOURCES, checkSource, verdict, resolve, parsePosition, parseCo, coFromGaia, coFromAsteroid, parseTSV, sepArcsec, MAXROWS };
 if (typeof module !== 'undefined') module.exports = g.CO;
 })(typeof window !== 'undefined' ? window : globalThis);
