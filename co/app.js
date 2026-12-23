@@ -8,6 +8,7 @@ function cell(r) {
   if (r.status === 'failed') return '<td class="failed">did not answer<br><small>' + esc(r.note) + '</small></td>';
   if (r.status === 'skipped') return '<td class="skipped">' + esc(r.note) + '</td>';
   const list = r.hits.slice(0, 3).map(h => esc(h.name) + '<br><small>' + esc(h.info) + '; ' + h.sep.toFixed(1) + '″' + (h.co ? '; ' + esc(h.co) : '') + '</small>').join('<br>');
+  if (/^saved copy/.test(r.host)) return '<td class="match">' + list + '<br><small><b>' + esc(r.host) + '</b></small></td>';
   return '<td class="match">' + list + (r.hits.length > 3 ? '<br><small>+' + (r.hits.length - 3) + ' more</small>' : '') + '</td>';
 }
 async function one(line, rad, tr) {
@@ -36,7 +37,7 @@ async function one(line, rad, tr) {
   rec.ra_deg = pos.ra; rec.dec_deg = pos.dec; rec.jd = pos.jd; rec.observatory = pos.site; rec.verdict = CO.verdict(res, rad);
   CO.SOURCES.forEach(([name], i) => {
     const r = res[i];
-    rec[name] = r.status === 'match' ? r.hits.map(h => h.name + ' (' + h.sep.toFixed(1) + '")').join('; ') : r.status === 'none' ? 'no match [' + r.host + ']' : r.status + ': ' + r.note;
+    rec[name] = r.status === 'match' ? r.hits.map(h => h.name + ' (' + h.sep.toFixed(1) + '")').join('; ') + ' [' + r.host + ']' : r.status === 'none' ? 'no match [' + r.host + ']' : r.status + ': ' + r.note;
   });
   report.push(rec);
 }
@@ -70,6 +71,7 @@ function download() {
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   a.download = 'co-report.csv'; a.click();
 }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 $('go').onclick = run; $('csv').onclick = download;
 const q = new URLSearchParams(location.search).get('q');
 if (q) { $('in').value = q; if (q.trim().split('\n').length === 1) run(); }

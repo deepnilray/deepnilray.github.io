@@ -178,12 +178,27 @@ async function skybotCone(pos, rad) {
 const SOURCES = [['SIMBAD', simbadCone], ['VSX variables', vsxCone], ['Gaia DR3', gaiaCone], ['Asteroids (SkyBoT)', skybotCone]];
 
 // status: match | none | failed | skipped
+// Saved copies live in this browser only. They are shown when an archive fails.
+function store(key, value) {
+  try {
+    if (value === undefined) return JSON.parse(localStorage.getItem('co:' + key));
+    localStorage.setItem('co:' + key, JSON.stringify(value));
+  } catch (e) { return null; }           // storage blocked or full: carry on without it
+}
 async function checkSource(fn, pos, rad) {
+  const key = [fn.name, fix(pos.ra), fix(pos.dec), rad, pos.jd, pos.timed, pos.epoch, pos.site].join('|');
   try {
     const r = await fn(pos, rad);
     if (r.skipped) return { status: 'skipped', note: r.skipped };
-    return r.hits.length ? { status: 'match', hits: r.hits, host: r.host } : { status: 'none', host: r.host };
-  } catch (e) { return { status: 'failed', note: e.message }; }
+    const out = r.hits.length ? { status: 'match', hits: r.hits, host: r.host } : { status: 'none', host: r.host };
+    store(key, Object.assign({ saved: new Date().toISOString().slice(0, 10) }, out));
+    return out;
+  } catch (e) {
+    const old = store(key);
+    // an old match is still worth showing; an old "no match" must never pass as a fresh one
+    if (old && old.status === 'match') return { status: 'match', hits: old.hits, host: 'saved copy from ' + old.saved };
+    return { status: 'failed', note: e.message + (old ? ' (no match when last checked, ' + old.saved + ')' : '') };
+  }
 }
 // Gaia alone does not make an object "known": almost every star is in Gaia.
 function verdict(res, rad) {
@@ -218,8 +233,13 @@ async function sso(text) {
   const m = String(o.title || '').match(/^\((\d+)\)/);
   return { asteroid: o, label: o.title || o.name, co: m ? coFromAsteroid(m[1]) : null };
 }
-// name / ID lookup
+// name / ID lookup, falling back to the last answer saved in this browser
 async function resolve(text) {
+  const key = 'name|' + text.trim().toLowerCase();
+  try { const r = await lookup(text); if (r) store(key, r); return r; }
+  catch (e) { const old = store(key); if (old) return old; throw e; }
+}
+async function lookup(text) {
   const t = text.trim(), co = parseCo(t);
   const gm = t.match(/^gaia\s*(dr3)\s+(\d{5,19})$/i);
   if ((co && co.gaia) || gm) {
