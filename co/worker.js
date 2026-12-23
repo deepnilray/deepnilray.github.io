@@ -2,6 +2,7 @@
 // A number is given only after an archive confirms the object, is never reused,
 // and one object keeps one number because all its identifiers point to it.
 const ORIGIN = 'https://deepnilray.github.io';
+const ALLOWED = [ORIGIN, 'https://omnisky.tech'];
 const REGISTRY = ORIGIN + '/co/registry.json';
 const DAILY = 300;      // new numbers per day, all visitors (protects the free write quota)
 const PER_IP = 30;      // new-object requests per address per hour (soft, per server instance)
@@ -139,11 +140,12 @@ async function number(db, kind, id, ip) {
 
 export default {
   async fetch(req, env) {
-    const head = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Content-Type': 'application/json' };
+    const origin = req.headers.get('Origin');
+    const head = { 'Access-Control-Allow-Origin': ALLOWED.includes(origin) ? origin : ORIGIN, 'Vary': 'Origin', 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Content-Type': 'application/json' };
     const out = (status, body) => new Response(JSON.stringify(body), { status, headers: head });
     if (req.method === 'OPTIONS') return new Response(null, { headers: head });
-    const url = new URL(req.url), origin = req.headers.get('Origin');
-    if (origin && origin !== ORIGIN) return out(403, { error: 'wrong origin' });
+    const url = new URL(req.url);
+    if (origin && !ALLOWED.includes(origin)) return out(403, { error: 'wrong origin' });
     try {
       await setup(env.DB);
       if (req.method === 'GET') {
@@ -160,7 +162,7 @@ export default {
         }
         return found ? out(200, found) : out(404, { error: 'not numbered' });
       }
-      if (req.method === 'POST' && url.pathname === '/number' && origin === ORIGIN) {
+      if (req.method === 'POST' && url.pathname === '/number' && ALLOWED.includes(origin)) {
         const text = await req.text();
         let b;
         try { b = JSON.parse(text.slice(0, 500)); } catch (e) { return out(400, { error: 'bad request' }); }
