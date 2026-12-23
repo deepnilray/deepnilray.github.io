@@ -14,22 +14,27 @@ function cell(r) {
 async function one(line, rad, tr) {
   const rec = { input: line, radius_arcsec: rad, checked_utc: new Date().toISOString() };
   const fail = (text, cls) => { rec.verdict = text; tr.innerHTML = '<td>' + esc(line) + '</td><td class="' + cls + '" colspan="5">' + esc(text) + '</td>'; report.push(rec); };
-  let pos = CO.parsePosition(line), label = '';
+  let pos = CO.parsePosition(line), label = '', also = '';
   if (!pos && /^[+-]?\d+([.:]\d+)?[ ,;:h]+[+-]?\d/.test(line)) return fail('Looks like a position but the format was not understood', 'failed');
   if (!pos) {
     let r;
     try { r = await CO.resolve(line); } catch (e) { return fail('Lookup failed: ' + e.message, 'failed'); }
     if (!r) return fail('Not found in SIMBAD, SsODNet or VSX by this name (TNS not checked)', 'skipped');
+    const names = [...new Set(r.names || [])];
+    if (names.length) { also = '<details><summary>' + names.length + ' other names</summary><small>' + names.map(esc).join('<br>') + '</small></details>'; rec.names = names.join('; '); }
+    if (r.co) rec.co_id = r.co;
     if (r.asteroid) {
       const o = r.asteroid;
-      return fail('Solar System object: ' + r.label + (r.co ? ' — ' + r.co : '') + (o.type ? ' — ' + o.type : ''), 'match');
+      fail('Solar System object: ' + r.label + (r.co ? ' — ' + r.co : '') + (o.type ? ' — ' + o.type : ''), 'match');
+      tr.lastElementChild.insertAdjacentHTML('beforeend', also);
+      return;
     }
     pos = r.pos; label = r.label + (r.co ? ' — ' + r.co : '');
   }
   pos.site = $('site').value.trim() || '500';
   const res = CO.SOURCES.map(() => null);
   const draw = () => {
-    tr.innerHTML = '<td>' + esc(line) + (label ? '<br><small>' + esc(label) + '</small>' : '') + '</td><td><b>' + (res.every(Boolean) ? esc(CO.verdict(res, rad)) : 'checking…') + '</b></td>' +
+    tr.innerHTML = '<td>' + esc(line) + (label ? '<br><small>' + esc(label) + '</small>' : '') + also + '</td><td><b>' + (res.every(Boolean) ? esc(CO.verdict(res, rad)) : 'checking…') + '</b></td>' +
       res.map(r => r ? cell(r) : '<td>…</td>').join('');
   };
   draw();
@@ -43,6 +48,7 @@ async function one(line, rad, tr) {
 }
 async function run() {
   if (running) return;
+  await ready;
   const lines = $('in').value.split('\n').map(s => s.trim()).filter(Boolean);
   if (!lines.length) return;
   if (lines.length > CO.MAXROWS) { $('msg').textContent = 'Limit is ' + CO.MAXROWS + ' lines; you have ' + lines.length + '.'; return; }
@@ -72,6 +78,7 @@ function download() {
   a.download = 'co-report.csv'; a.click();
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const ready = fetch('registry.json').then(r => r.json()).then(CO.setRegistry).catch(() => { $('msg').textContent = 'The co list could not be loaded.'; });
 $('go').onclick = run; $('csv').onclick = download;
 const q = new URLSearchParams(location.search).get('q');
 if (q) { $('in').value = q; if (q.trim().split('\n').length === 1) run(); }

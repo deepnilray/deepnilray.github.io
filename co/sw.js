@@ -1,5 +1,5 @@
 // Keeps the page itself opening if the web host is unreachable. Network first, so updates arrive.
-const C = 'co-v1', FILES = ['./', 'index.html', 'core.js', 'app.js'];
+const C = 'co-v2', FILES = ['./', 'index.html', 'core.js', 'app.js', 'registry.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(FILES))));
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);

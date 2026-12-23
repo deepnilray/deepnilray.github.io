@@ -231,13 +231,30 @@ async function sso(text) {
   const o = r.data;
   if (!o) return null;
   const m = String(o.title || '').match(/^\((\d+)\)/);
-  return { asteroid: o, label: o.title || o.name, co: m ? coFromAsteroid(m[1]) : null };
+  return { asteroid: o, label: o.title || o.name, co: m ? coFromAsteroid(m[1]) : null, names: o.aliases || [] };
+}
+// Numbered list (co1, co2, ...). A number, once given, is never reused or changed.
+let REG = [];
+const key = s => s.toLowerCase().replace(/^name /, '').replace(/\s+/g, '');
+const setRegistry = list => { REG = list; };
+function findCo(names) {
+  const want = new Set(names.map(key));
+  return REG.find(e => want.has('co' + e.co) || e.names.concat(e.name).some(n => want.has(key(n)))) || null;
+}
+const fromEntry = e => ({ pos: { ra: e.ra, dec: e.dec, jd: null }, label: e.name, co: 'co' + e.co, names: e.names });
+async function simbadNames(main) {
+  const q = `SELECT i.id FROM ident AS i JOIN ident AS k ON k.oidref=i.oidref WHERE k.id='${main.replace(/'/g, "''")}'`;
+  const r = await failover('simbad', async h => parseJSONTable(await get(h, { method: 'POST', body: new URLSearchParams({ request: 'doQuery', lang: 'adql', format: 'json', query: q }) })));
+  return r.data.map(x => x.id.replace(/\s+/g, ' '));
 }
 // name / ID lookup, falling back to the last answer saved in this browser
 async function resolve(text) {
-  const key = 'name|' + text.trim().toLowerCase();
-  try { const r = await lookup(text); if (r) store(key, r); return r; }
-  catch (e) { const old = store(key); if (old) return old; throw e; }
+  const listed = findCo([text]);
+  if (listed) return fromEntry(listed);          // works even with every archive down
+  if (/^co\s*\d+$/i.test(text.trim())) return null;
+  const saved = 'name|' + text.trim().toLowerCase();
+  try { const r = await lookup(text); if (r) store(saved, r); return r; }
+  catch (e) { const old = store(saved); if (old) return old; throw e; }
 }
 async function lookup(text) {
   const t = text.trim(), co = parseCo(t);
@@ -253,7 +270,13 @@ async function lookup(text) {
   try {
     const adql = `SELECT TOP 1 b.main_id, b.ra, b.dec FROM basic AS b JOIN ident AS i ON i.oidref=b.oid WHERE i.id IN ('${q}','NAME ${q}','* ${q}','V* ${q}') AND b.ra IS NOT NULL`;
     const r = await failover('simbad', async h => parseJSONTable(await get(h, { method: 'POST', body: new URLSearchParams({ request: 'doQuery', lang: 'adql', format: 'json', query: adql }) })));
-    if (r.data.length) return { pos: { ra: r.data[0].ra, dec: r.data[0].dec, jd: null }, label: r.data[0].main_id };
+    if (r.data.length) {
+      const main = r.data[0].main_id;
+      let names = [];
+      try { names = await simbadNames(main); } catch (e) { /* the position still works */ }
+      const hit = findCo(names.concat(main));
+      return { pos: { ra: r.data[0].ra, dec: r.data[0].dec, jd: null }, label: main, co: hit ? 'co' + hit.co : undefined, names };
+    }
   } catch (e) { errors.push('SIMBAD'); }
   try { const a = await sso(t); if (a) return a; } catch (e) { errors.push('SsODNet'); }
   try {
@@ -263,6 +286,6 @@ async function lookup(text) {
   if (errors.length) throw new Error(errors.join(', ') + ' did not answer');
   return null;
 }
-g.CO = { SOURCES, checkSource, verdict, resolve, parsePosition, parseCo, coFromGaia, coFromAsteroid, parseTSV, sepArcsec, MAXROWS };
+g.CO = { setRegistry, findCo, SOURCES, checkSource, verdict, resolve, parsePosition, parseCo, coFromGaia, coFromAsteroid, parseTSV, sepArcsec, MAXROWS };
 if (typeof module !== 'undefined') module.exports = g.CO;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -12,7 +12,7 @@ td,th{border:1px solid #8886;padding:.4rem;text-align:left;vertical-align:top}
 .wrap{overflow-x:auto}small{opacity:.75}
 </style></head><body>
 <h1>co — is my object already known?</h1>
-<p>One name, ID or position per line. Up to 200 lines. Positions: <code>ra dec</code> (degrees or h m s), optionally followed by the observation date and time in UT (needed for the asteroid check).</p>
+<p>One name, ID or position per line. <code>co1</code>–<code>co110</code> are the Messier objects M1–M110. Up to 200 lines. Positions: <code>ra dec</code> (degrees or h m s), optionally followed by the observation date and time in UT (needed for the asteroid check).</p>
 <textarea id="in" rows="6" placeholder="Vega&#10;Ceres&#10;279.23473 38.78369&#10;83.82208 -5.39111 2026-12-01T18:30"></textarea>
 <p><label>Radius <select id="rad"><option>2</option><option selected>5</option><option>15</option><option>30</option></select> arcsec</label> <label>Observatory code <input id="site" value="500" size="3" maxlength="3"></label>
 <button id="go">Check</button><button id="csv" hidden>Download report</button> <span id="msg" role="status"></span></p>
